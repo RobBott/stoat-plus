@@ -1,0 +1,102 @@
+{$HOSTNAME} {
+	route /.well-known/stoat {
+		header Access-Control-Allow-Origin *
+		rewrite * /stoat.json
+		file_server {
+			root /
+		}
+	}
+
+	route /api* {
+		uri strip_prefix /api
+		reverse_proxy http://stoat-api:14702 {
+			header_down Location "^/" "/api/"
+		}
+	}
+
+	route /ws {
+		uri strip_prefix /ws
+		reverse_proxy http://stoat-events:14703 {
+			header_down Location "^/" "/ws/"
+		}
+	}
+
+	# Stoat Plus generic Watch Party room sync service
+	route /watch-party* {
+		reverse_proxy http://stoat-watch-party:14720
+	}
+
+	route /autumn* {
+		uri strip_prefix /autumn
+		# Serve pre-transcoded fast-media & poster.jpg ONLY on GET/HEAD to preserve POST uploads
+		@fastmedia {
+			method GET HEAD
+			path /attachments/*/*
+			file {
+				root /web-dist/fast-media
+				try_files {path}
+			}
+		}
+		handle @fastmedia {
+			header Access-Control-Allow-Origin *
+			header Content-Disposition "inline"
+			header Cache-Control "public, max-age=86400"
+			root * /web-dist/fast-media
+			file_server
+		}
+		handle {
+			reverse_proxy http://stoat-autumn:14704 {
+				header_down Location "^/(.*)$" "/autumn/$1?v=3"
+			}
+		}
+	}
+
+	route /january* {
+		uri strip_prefix /january
+		reverse_proxy http://stoat-january:14705 {
+			header_down Location "^/" "/january/"
+		}
+	}
+
+	route /gifbox/api/stoat/v1/* {
+		@no_session not header X-Session-Token *
+		respond @no_session 401
+		uri replace /gifbox/api/stoat/v1 /api/picker/v1
+		reverse_proxy https://rpc.gifbox.me {
+			header_up Host rpc.gifbox.me
+			header_up Authorization "Bearer {$GIFBOX_API_KEY}"
+			header_up -X-Session-Token
+		}
+	}
+
+	route /gifbox* {
+		uri strip_prefix /gifbox
+		reverse_proxy http://stoat-gifbox:14706 {
+			header_down Location "^/" "/gifbox/"
+		}
+	}
+
+	route /livekit* {
+		uri strip_prefix /livekit
+		reverse_proxy http://stoat-livekit:7880 {
+			header_down Location "^/" "/livekit/"
+		}
+	}
+
+	route /ingress* {
+		uri strip_prefix /ingress
+		reverse_proxy http://stoat-voice-ingress:8500 {
+			header_down Location "^/" "/ingress/"
+		}
+	}
+
+	route {
+		header /stoat-plus.config.js* Cache-Control "no-cache, no-store, must-revalidate"
+		header /custom-themes.js* Cache-Control "no-cache, no-store, must-revalidate"
+		header /discord-ux.js* Cache-Control "no-cache, no-store, must-revalidate"
+		header /watch-party.js* Cache-Control "no-cache, no-store, must-revalidate"
+		root * /web-dist
+		try_files {path} /index.html
+		file_server
+	}
+}

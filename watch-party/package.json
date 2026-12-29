@@ -1,0 +1,15 @@
+{
+  "name": "stoat-plus-watch-party",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency synced Watch Party room server for Stoat Plus",
+  "license": "AGPL-3.0-only",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

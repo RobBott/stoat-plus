@@ -1,0 +1,40 @@
+# Drop-in Docker Compose overlay for Stoat Plus
+# Usage:
+#   docker compose -f compose.yml -f docker-compose.stoat-plus.yml up -d
+
+services:
+  stoat-watch-party:
+    build:
+      context: ./stoat-plus/watch-party
+    container_name: stoat-watch-party
+    restart: unless-stopped
+    environment:
+      PORT: "14720"
+      STOAT_API_URL: "http://stoat-api:14702"
+      STOAT_AUTH_REQUIRED: "false"
+      ALLOWED_ORIGIN: "*"
+    networks:
+      - stoat-net
+
+  stoat-push-relay:
+    build:
+      context: ./stoat-plus/push-relay
+    container_name: stoat-push-relay
+    restart: unless-stopped
+    env_file:
+      - ./stoat-plus/push-relay/.env
+    environment:
+      STOAT_RABBIT_URL: "http://stoat-rabbit:15672"
+      STOAT_STATE_FILE: "/data/stoat-push-relay-state.json"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - stoat-push-relay-data:/data
+    networks:
+      - stoat-net
+
+volumes:
+  stoat-push-relay-data:
+
+networks:
+  stoat-net:
+    external: true
