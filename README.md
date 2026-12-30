@@ -2,11 +2,6 @@
 
 A drop-in, zero-compile enhancement suite for self-hosted **[Stoat](https://github.com/stoatchat/self-hosted)** (`v0.16.6` / `for-web v0.19.1+`) deployments. Built to work cleanly on top of official Docker images without rebuilding Rust or SolidJS containers.
 
-Companion native forks (rebased onto current upstream):
-- [`RobBott/stoatchat`](https://github.com/RobBott/stoatchat) — Rust backend patches (`#1108` invite-only registration, `#1110` TextChannel WebPush recipients in `pushd`, inline Safari media headers)
-- [`RobBott/for-web`](https://github.com/RobBott/for-web) — Native SolidJS theme presets, quick reaction bar, mobile pinch-to-zoom, and iOS video frame thumbnails
-- [`RobBott/self-hosted`](https://github.com/RobBott/self-hosted) — Hardened `generate_config.sh` (`-pubout` VAPID public key extraction)
-
 ---
 
 ## What's Included
