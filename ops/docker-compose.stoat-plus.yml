@@ -1,6 +1,7 @@
-# Drop-in Docker Compose overlay for Stoat Plus
+# Hardened drop-in Docker Compose overlay for Stoat Plus
 # Usage:
-#   docker compose -f compose.yml -f docker-compose.stoat-plus.yml up -d
+#   STOAT_PUBLIC_URL=https://chat.example.com \
+#     docker compose -f compose.yml -f docker-compose.stoat-plus.yml up -d --build
 
 services:
   stoat-watch-party:
@@ -8,11 +9,19 @@ services:
       context: ./stoat-plus/watch-party
     container_name: stoat-watch-party
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     environment:
       PORT: "14720"
       STOAT_API_URL: "http://stoat-api:14702"
-      STOAT_AUTH_REQUIRED: "false"
-      ALLOWED_ORIGIN: "*"
+      STOAT_AUTH_REQUIRED: "true"
+      ALLOWED_ORIGIN: "${STOAT_PUBLIC_URL:-}"
+      RATE_LIMIT_PER_MIN: "60"
+      # Optional: restrict media URLs to trusted hostnames (comma-separated)
+      # ALLOWED_MEDIA_HOSTS: "youtube.com,youtu.be,cdn.example.com"
     networks:
       - stoat-net
 
@@ -21,13 +30,20 @@ services:
       context: ./stoat-plus/push-relay
     container_name: stoat-push-relay
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     env_file:
       - ./stoat-plus/push-relay/.env
     environment:
+      STOAT_MONGO_URL: "mongodb://stoat-database:27017"
+      STOAT_REDIS_HOST: "stoat-redis"
+      STOAT_REDIS_PORT: "6379"
       STOAT_RABBIT_URL: "http://stoat-rabbit:15672"
       STOAT_STATE_FILE: "/data/stoat-push-relay-state.json"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - stoat-push-relay-data:/data
     networks:
       - stoat-net

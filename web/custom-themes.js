@@ -8,6 +8,17 @@
   const DEFAULT_HOME_PATH = (DEFAULT_SERVER_ID && DEFAULT_CHANNEL_ID)
     ? ("/server/" + DEFAULT_SERVER_ID + "/channel/" + DEFAULT_CHANNEL_ID)
     : "";
+  function escapeHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+  function sanitizeCssColor(c) {
+    const v = String(c || "").trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(v)) return v;
+    return "#38bdf8";
+  }
+
   const CUSTOMIZATION_CHANNEL_NAME = String(SP_CFG.customizationChannelName || "customization").trim();
 
   // === AUTOMATIC WEB PUSH SUBSCRIPTION & PERMISSION HELPER ===
@@ -1064,7 +1075,7 @@
 
     const header = document.createElement("div");
     header.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08);";
-    header.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:20px;">🎨</span><div><div style="font-weight:800;font-size:15px;color:#fff;">Theme Gallery &amp; Chat Styles</div><div style="font-size:11px;color:#94a3b8;">Saved separately per server — customize presets in #' + CUSTOMIZATION_CHANNEL_NAME + '!</div></div></div>';
+    header.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span style="font-size:20px;">🎨</span><div><div style="font-weight:800;font-size:15px;color:#fff;">Theme Gallery &amp; Chat Styles</div><div style="font-size:11px;color:#94a3b8;">Saved separately per server — customize presets in #' + escapeHtml(CUSTOMIZATION_CHANNEL_NAME) + '!</div></div></div>';
     const closeBtn = document.createElement("button");
     closeBtn.textContent = "✕";
     closeBtn.style.cssText = "padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#fff;cursor:pointer;font-weight:700;font-size:12px;";
@@ -1129,13 +1140,13 @@
         const isSelected = currentChoice === opt.choice;
         const item = document.createElement("div");
         item.style.cssText = "padding:13px;border-radius:12px;cursor:pointer;transition:transform 0.12s,border-color 0.12s;display:flex;flex-direction:column;gap:8px;background:" + (isSelected ? "rgba(59,130,246,0.16)" : "rgba(255,255,255,0.04)") + ";border:2px solid " + (isSelected ? "#60a5fa" : "rgba(255,255,255,0.08)") + ";";
-        const swatchHtml = (opt.swatches || []).map(c => '<span style="width:18px;height:18px;border-radius:50%;background:' + c + ';border:1px solid rgba(255,255,255,0.28);display:inline-block;"></span>').join("");
+        const swatchHtml = (opt.swatches || []).map(c => '<span style="width:18px;height:18px;border-radius:50%;background:' + sanitizeCssColor(c) + ';border:1px solid rgba(255,255,255,0.28);display:inline-block;"></span>').join("");
         item.innerHTML =
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
-            '<div style="font-weight:800;font-size:13px;color:#fff;">' + opt.name + '</div>' +
-            (isSelected ? '<span style="padding:2px 8px;border-radius:999px;background:#2563eb;color:#fff;font-size:10px;font-weight:800;">✓ Active</span>' : '<span style="font-size:10px;color:#94a3b8;">' + opt.author + '</span>') +
+            '<div style="font-weight:800;font-size:13px;color:#fff;">' + escapeHtml(opt.name) + '</div>' +
+            (isSelected ? '<span style="padding:2px 8px;border-radius:999px;background:#2563eb;color:#fff;font-size:10px;font-weight:800;">✓ Active</span>' : '<span style="font-size:10px;color:#94a3b8;">' + escapeHtml(opt.author) + '</span>') +
           '</div>' +
-          '<div style="font-size:11px;color:#cbd5e1;line-height:1.35;">' + opt.desc + '</div>' +
+          '<div style="font-size:11px;color:#cbd5e1;line-height:1.35;">' + escapeHtml(opt.desc) + '</div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px;">' +
             '<div style="display:flex;gap:5px;">' + swatchHtml + '</div>' +
             '<span style="font-size:11px;font-weight:700;color:' + (isSelected ? '#93c5fd' : '#cbd5e1') + ';">' + (isSelected ? 'Applied' : 'Apply →') + '</span>' +

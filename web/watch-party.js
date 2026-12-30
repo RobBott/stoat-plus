@@ -116,7 +116,11 @@
       body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 401) throw new Error("Sign in to Stoat to control Watch Party");
+      if (res.status === 429) throw new Error("Too many requests — slow down a moment");
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
     return data;
   }
 

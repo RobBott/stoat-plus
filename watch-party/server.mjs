@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Stoat Plus — Generic Watch Party Room Sync Server
+ * Stoat Plus — Generic Watch Party Room Sync Server (Hardened)
  *
  * Pure Node.js (zero npm dependencies). Provides isolated per-room play/pause/
  * seek/queue synchronization for direct MP4/WebM URLs, HLS (.m3u8) streams,
@@ -9,43 +9,67 @@
 
 import http from "node:http";
 import crypto from "node:crypto";
+import net from "node:net";
 
 const PORT = parseInt(process.env.PORT || "14720", 10) || 14720;
 const HOST = process.env.HOST || "0.0.0.0";
-const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || process.env.STOAT_PUBLIC_URL || "").trim();
 const STOAT_API_URL = (process.env.STOAT_API_URL || "").replace(/\/+$/, "");
-const STOAT_AUTH_REQUIRED = (process.env.STOAT_AUTH_REQUIRED || "false").toLowerCase() === "true";
+const STOAT_AUTH_REQUIRED = (process.env.STOAT_AUTH_REQUIRED || "true").toLowerCase() !== "false";
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_QUEUE_LEN = 50;
+const MAX_ROOMS = Math.max(10, parseInt(process.env.MAX_ROOMS || "200", 10) || 200);
+const ROOM_IDLE_TTL_MS = Math.max(60_000, parseInt(process.env.ROOM_IDLE_TTL_MS || String(6 * 60 * 60 * 1000), 10) || 21_600_000);
+const RATE_LIMIT_PER_MIN = Math.max(1, parseInt(process.env.RATE_LIMIT_PER_MIN || "60", 10) || 60);
+const RATE_WINDOW_MS = 60_000;
 const AUTH_CACHE_TTL_MS = 60_000;
+const ALLOWED_MEDIA_HOSTS = (process.env.ALLOWED_MEDIA_HOSTS || "")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
 
 const rooms = new Map();
 const tokenCache = new Map();
+const rateBuckets = new Map();
 
 function sanitizeRoomId(raw) {
   const cleaned = String(raw || "default").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
   return cleaned || "default";
 }
 
+function pruneIdleRooms(nowMs = Date.now()) {
+  for (const [id, room] of rooms.entries()) {
+    if (nowMs - room.lastAccessMs > ROOM_IDLE_TTL_MS) {
+      rooms.delete(id);
+    }
+  }
+}
+
 function getOrCreateRoom(roomId) {
+  const nowMs = Date.now();
   const id = sanitizeRoomId(roomId);
   let room = rooms.get(id);
-  if (!room) {
-    room = {
-      room: id,
-      active: false,
-      url: "",
-      type: "",
-      title: "",
-      paused: true,
-      positionSec: 0,
-      updatedAtMs: Date.now(),
-      updatedBy: "",
-      seq: 0,
-      queue: []
-    };
-    rooms.set(id, room);
+  if (room) {
+    room.lastAccessMs = nowMs;
+    return room;
   }
+  pruneIdleRooms(nowMs);
+  if (rooms.size >= MAX_ROOMS) return null;
+  room = {
+    room: id,
+    active: false,
+    url: "",
+    type: "",
+    title: "",
+    paused: true,
+    positionSec: 0,
+    updatedAtMs: nowMs,
+    lastAccessMs: nowMs,
+    updatedBy: "",
+    seq: 0,
+    queue: []
+  };
+  rooms.set(id, room);
   return room;
 }
 
@@ -75,6 +99,44 @@ function serializeRoom(room) {
   };
 }
 
+function isBlockedHostname(rawHost) {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".localhost")
+  ) {
+    return true;
+  }
+  const ipVer = net.isIP(host);
+  if (ipVer === 4) {
+    const parts = host.split(".").map(Number);
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  } else if (ipVer === 6) {
+    if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") || host === "::") {
+      return true;
+    }
+    if (host.startsWith("::ffff:")) {
+      return isBlockedHostname(host.slice(7));
+    }
+  }
+  return false;
+}
+
+function isAllowedMediaHost(host) {
+  const h = host.toLowerCase();
+  if (isBlockedHostname(h)) return false;
+  if (ALLOWED_MEDIA_HOSTS.length === 0) return true;
+  return ALLOWED_MEDIA_HOSTS.some((allow) => h === allow || h.endsWith("." + allow));
+}
+
 function parseMediaUrl(rawUrl) {
   if (typeof rawUrl !== "string") return { error: "URL is required" };
   const trimmed = rawUrl.trim();
@@ -88,10 +150,16 @@ function parseMediaUrl(rawUrl) {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { error: "Only http:// and https:// URLs are allowed" };
   }
+  if (parsed.username || parsed.password) {
+    return { error: "Credentials in media URLs are not allowed" };
+  }
 
   const host = parsed.hostname.toLowerCase();
-  const pathLower = parsed.pathname.toLowerCase();
+  if (!isAllowedMediaHost(host)) {
+    return { error: "Media host is blocked or not in ALLOWED_MEDIA_HOSTS" };
+  }
 
+  const pathLower = parsed.pathname.toLowerCase();
   let type = "mp4";
   let youtubeId = "";
   if (host === "youtu.be") {
@@ -127,16 +195,51 @@ function parseMediaUrl(rawUrl) {
   return { url: parsed.toString(), type, youtubeId, defaultTitle };
 }
 
-function sendJson(res, status, data) {
-  const body = JSON.stringify(data);
-  res.writeHead(status, {
+function getClientIp(req) {
+  const fwd = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return fwd || req.socket.remoteAddress || "unknown";
+}
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  let entry = rateBuckets.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    entry = { count: 0, resetAt: now + RATE_WINDOW_MS };
+    rateBuckets.set(ip, entry);
+    if (rateBuckets.size > 2000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (now >= v.resetAt) rateBuckets.delete(k);
+      }
+    }
+  }
+  entry.count += 1;
+  return {
+    allowed: entry.count <= RATE_LIMIT_PER_MIN,
+    retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+  };
+}
+
+function buildHeaders(extra = {}) {
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-    "Access-Control-Allow-Headers": "Content-Type, x-session-token",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
-  });
-  res.end(body);
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    ...extra
+  };
+  if (ALLOWED_ORIGIN) {
+    headers["Access-Control-Allow-Origin"] = ALLOWED_ORIGIN;
+    headers["Vary"] = "Origin";
+    headers["Access-Control-Allow-Headers"] = "Content-Type, x-session-token";
+    headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+  }
+  return headers;
+}
+
+function sendJson(res, status, data, extraHeaders = {}) {
+  res.writeHead(status, buildHeaders(extraHeaders));
+  res.end(JSON.stringify(data));
 }
 
 function readJsonBody(req) {
@@ -204,13 +307,12 @@ function normalizePath(pathname) {
   return pathname;
 }
 
+const sweepTimer = setInterval(() => pruneIdleRooms(), 15 * 60 * 1000);
+sweepTimer.unref();
+
 const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-      "Access-Control-Allow-Headers": "Content-Type, x-session-token",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
-    });
+    res.writeHead(204, buildHeaders());
     res.end();
     return;
   }
@@ -232,11 +334,21 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && path === "/api/state") {
     const room = getOrCreateRoom(reqUrl.searchParams.get("room"));
+    if (!room) {
+      sendJson(res, 503, { ok: false, error: "Room capacity reached" });
+      return;
+    }
     sendJson(res, 200, serializeRoom(room));
     return;
   }
 
   if (req.method === "POST" && (path === "/api/load" || path === "/api/control" || path === "/api/queue")) {
+    const rl = checkRateLimit(getClientIp(req));
+    if (!rl.allowed) {
+      sendJson(res, 429, { ok: false, error: "Rate limit exceeded" }, { "Retry-After": String(rl.retryAfterSec) });
+      return;
+    }
+
     let body;
     try {
       body = await readJsonBody(req);
@@ -252,6 +364,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     const room = getOrCreateRoom(body.room);
+    if (!room) {
+      sendJson(res, 503, { ok: false, error: "Room capacity reached" });
+      return;
+    }
     const nowMs = Date.now();
 
     if (path === "/api/load") {
@@ -275,7 +391,7 @@ const server = http.createServer(async (req, res) => {
 
     if (path === "/api/control") {
       const action = String(body.action || "").toLowerCase();
-      if (action === "play") {
+      if (action === "play" || action === "pause") {
         if (!room.active) {
           sendJson(res, 400, { ok: false, error: "Nothing is currently loaded" });
           return;
@@ -283,18 +399,7 @@ const server = http.createServer(async (req, res) => {
         room.positionSec = Number.isFinite(Number(body.positionSec))
           ? Math.max(0, Number(body.positionSec))
           : computePositionSec(room, nowMs);
-        room.paused = false;
-        room.updatedAtMs = nowMs;
-        room.updatedBy = auth.user;
-      } else if (action === "pause") {
-        if (!room.active) {
-          sendJson(res, 400, { ok: false, error: "Nothing is currently loaded" });
-          return;
-        }
-        room.positionSec = Number.isFinite(Number(body.positionSec))
-          ? Math.max(0, Number(body.positionSec))
-          : computePositionSec(room, nowMs);
-        room.paused = true;
+        room.paused = action === "pause";
         room.updatedAtMs = nowMs;
         room.updatedBy = auth.user;
       } else if (action === "seek") {
@@ -360,14 +465,13 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 400, { ok: false, error: parsed.error });
           return;
         }
-        const item = {
+        room.queue.push({
           id: crypto.randomBytes(6).toString("hex"),
           url: parsed.url,
           type: parsed.type,
           title: String(body.title || parsed.defaultTitle).trim().slice(0, 140) || parsed.defaultTitle,
           addedBy: auth.user
-        };
-        room.queue.push(item);
+        });
       } else if (action === "remove") {
         const targetId = String(body.id || "");
         room.queue = room.queue.filter((it) => it.id !== targetId);

@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: JS syntax check
+        run: |
+          node --check web/stoat-plus.config.example.js
+          node --check web/custom-themes.js
+          node --check web/discord-ux.js
+          node --check web/watch-party.js
+          node --check watch-party/server.mjs
+          node --check watch-party/test.mjs
+          node --check push-relay/stoat-push-relay.cjs
+
+      - name: Install & audit push-relay dependencies
+        working-directory: push-relay
+        run: |
+          npm ci --omit=dev
+          npm audit --omit=dev --audit-level=high
+
+      - name: Shell syntax & ShellCheck
+        run: |
+          bash -n scripts/*.sh ops/*.sh
+          shellcheck -S warning scripts/*.sh ops/*.sh
+
+      - name: Privacy scan
+        run: bash scripts/privacy-check.sh .
+
+      - name: Watch Party security & functional tests
+        run: node watch-party/test.mjs
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build stoat-plus-watch-party
+        run: docker build -t stoat-plus-watch-party:ci ./watch-party
+
+      - name: Build stoat-plus-push-relay
+        run: docker build -t stoat-plus-push-relay:ci ./push-relay

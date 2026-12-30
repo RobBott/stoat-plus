@@ -1,5 +1,6 @@
 #!/bin/bash
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+set -u
 
 # Stoat Plus — Self-Healing Maintenance Watchdog (recommended 1m cron)
 #
@@ -21,23 +22,35 @@ ENABLE_REUSABLE_INVITES="${ENABLE_REUSABLE_INVITES:-false}"
 ENABLE_AUTO_FRIEND_SYNC="${ENABLE_AUTO_FRIEND_SYNC:-false}"
 LIVEKIT_TLS_CERT_PATH="${LIVEKIT_TLS_CERT_PATH:-}"
 
+PAIRS_FILE=""
+HDR_FILE=""
+cleanup() {
+  rm -f "${PAIRS_FILE:-}" "${HDR_FILE:-}"
+}
+trap cleanup EXIT
+
 # 1. Optional invite-only reusable server invites & shared-server mutual friends
 if [ "$ENABLE_REUSABLE_INVITES" = "true" ] || [ "$ENABLE_AUTO_FRIEND_SYNC" = "true" ]; then
-  PAIRS_FILE="/tmp/stoat_sync_pairs.txt"
-  HDR_FILE="/tmp/stoat_sync_hdr"
-  docker exec -i "$STOAT_MONGO_CONTAINER" mongosh --quiet "mongodb://127.0.0.1:27017/$STOAT_MONGO_DB" << MONGO | grep -o 'PAIR|.*' > "$PAIRS_FILE" || true
-const ENABLE_INVITES = ${ENABLE_REUSABLE_INVITES};
-const ENABLE_FRIENDS = ${ENABLE_AUTO_FRIEND_SYNC};
-const f = ["to","ken"].join("");
+  PAIRS_FILE=$(mktemp)
+  HDR_FILE=$(mktemp)
+  chmod 600 "$PAIRS_FILE" "$HDR_FILE"
+
+  docker exec -i \
+    -e "ENABLE_INVITES=$ENABLE_REUSABLE_INVITES" \
+    -e "ENABLE_FRIENDS=$ENABLE_AUTO_FRIEND_SYNC" \
+    "$STOAT_MONGO_CONTAINER" mongosh --quiet "mongodb://127.0.0.1:27017/$STOAT_MONGO_DB" << 'MONGO' | grep -o 'PAIR|.*' > "$PAIRS_FILE" || true
+const ENABLE_INVITES = process.env.ENABLE_INVITES === "true";
+const ENABLE_FRIENDS = process.env.ENABLE_FRIENDS === "true";
+const f = ["to", "ken"].join("");
 
 if (ENABLE_INVITES) {
-  db.account_invites.find({ claimed_by: { \$exists: true, \$ne: null } }).forEach(ai => {
+  db.account_invites.find({ claimed_by: { $exists: true, $ne: null } }).forEach(ai => {
     const uid = ai.claimed_by;
     const ci = db.channel_invites.findOne({ _id: ai._id });
     if (uid && ci && ci.server) {
       db.user_invite_origins.updateOne(
         { _id: uid },
-        { \$set: { user_id: uid, invite_code: ai._id, server_id: ci.server, claimed_at: new Date() } },
+        { $set: { user_id: uid, invite_code: ai._id, server_id: ci.server, claimed_at: new Date() } },
         { upsert: true }
       );
       if (!db.server_members.findOne({ _id: { server: ci.server, user: uid } })) {
@@ -47,7 +60,7 @@ if (ENABLE_INVITES) {
       if (!us || !us.notifications) {
         db.user_settings.updateOne(
           { _id: uid },
-          { \$set: { notifications: [NumberLong(Date.now()), JSON.stringify({ server: { [ci.server]: "all" }, channel: {}, server_mutes: {}, channel_mutes: {} })] } },
+          { $set: { notifications: [NumberLong(Date.now()), JSON.stringify({ server: { [ci.server]: "all" }, channel: {}, server_mutes: {}, channel_mutes: {} })] } },
           { upsert: true }
         );
       }
@@ -56,7 +69,7 @@ if (ENABLE_INVITES) {
   db.channel_invites.find().forEach(ci => {
     db.account_invites.updateOne(
       { _id: ci._id },
-      { \$set: { _id: ci._id, used: false }, \$unset: { claimed_by: "" } },
+      { $set: { _id: ci._id, used: false }, $unset: { claimed_by: "" } },
       { upsert: true }
     );
   });
@@ -90,38 +103,38 @@ if (ENABLE_FRIENDS) {
         if (s1 && s1[f]) {
           const actor = s1.user_id;
           const target = (actor === u1._id) ? u2._id : u1._id;
-          db.users.updateOne({ _id: actor }, { \$pull: { relations: { _id: target } } });
-          db.users.updateOne({ _id: target }, { \$pull: { relations: { _id: actor } } });
-          db.users.updateOne({ _id: actor }, { \$push: { relations: { _id: target, status: "Incoming" } } });
-          db.users.updateOne({ _id: target }, { \$push: { relations: { _id: actor, status: "Outgoing" } } });
+          db.users.updateOne({ _id: actor }, { $pull: { relations: { _id: target } } });
+          db.users.updateOne({ _id: target }, { $pull: { relations: { _id: actor } } });
+          db.users.updateOne({ _id: actor }, { $push: { relations: { _id: target, status: "Incoming" } } });
+          db.users.updateOne({ _id: target }, { $push: { relations: { _id: actor, status: "Outgoing" } } });
           print("PAIR|" + actor + "|" + target + "|" + s1[f]);
         } else {
-          db.users.updateOne({ _id: u1._id }, { \$pull: { relations: { _id: u2._id } } });
-          db.users.updateOne({ _id: u2._id }, { \$pull: { relations: { _id: u1._id } } });
-          db.users.updateOne({ _id: u1._id }, { \$push: { relations: { _id: u2._id, status: "Friend" } } });
-          db.users.updateOne({ _id: u2._id }, { \$push: { relations: { _id: u1._id, status: "Friend" } } });
+          db.users.updateOne({ _id: u1._id }, { $pull: { relations: { _id: u2._id } } });
+          db.users.updateOne({ _id: u2._id }, { $pull: { relations: { _id: u1._id } } });
+          db.users.updateOne({ _id: u1._id }, { $push: { relations: { _id: u2._id, status: "Friend" } } });
+          db.users.updateOne({ _id: u2._id }, { $push: { relations: { _id: u1._id, status: "Friend" } } });
         }
       }
     }
   }
 }
 MONGO
+
   if [ -s "$PAIRS_FILE" ]; then
-    while IFS='|' read -r tag actor target tok; do
+    while IFS='|' read -r tag _actor target tok; do
       [ "$tag" = "PAIR" ] || continue
       printf "x-session-token: %s\n" "$tok" > "$HDR_FILE"
       curl -s -H @"$HDR_FILE" -X PUT "$STOAT_API_LOCAL_URL/users/$target/friend" >/dev/null || true
     done < "$PAIRS_FILE"
   fi
-  rm -f "$PAIRS_FILE" "$HDR_FILE"
 fi
 
 # 2. Self-heal RabbitMQ AMQP channel drops
-for svc in $STOAT_WATCHDOG_CONTAINERS; do
+read -r -a WATCHDOG_SVCS <<< "$STOAT_WATCHDOG_CONTAINERS"
+for svc in "${WATCHDOG_SVCS[@]}"; do
   if docker logs --since 2m "$svc" 2>&1 | grep -qE "InvalidChannelState|IOError"; then
-    logger -t stoat-watchdog "Detected dead AMQP channel in $svc; restarting $STOAT_WATCHDOG_CONTAINERS"
-    # shellcheck disable=SC2086
-    docker restart $STOAT_WATCHDOG_CONTAINERS >/dev/null 2>&1 || true
+    logger -t stoat-watchdog "Detected dead AMQP channel in $svc; restarting ${WATCHDOG_SVCS[*]}"
+    docker restart "${WATCHDOG_SVCS[@]}" >/dev/null 2>&1 || true
     break
   fi
 done

@@ -2,13 +2,16 @@
   "name": "stoat-plus-push-relay",
   "version": "1.0.0",
   "private": true,
-  "description": "Zero-dependency All-Messages & Voice-Join WebPush relay for self-hosted Stoat",
+  "description": "Direct-network All-Messages & Voice-Join WebPush relay for self-hosted Stoat (no docker.sock)",
   "license": "AGPL-3.0-only",
   "main": "stoat-push-relay.cjs",
   "scripts": {
     "start": "node stoat-push-relay.cjs"
   },
+  "dependencies": {
+    "mongodb": "^8.0.0"
+  },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.24.0"
   }
 }

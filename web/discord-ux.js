@@ -73,6 +73,25 @@
     };
   }
 
+  function isSafeMediaUrl(u) {
+    const s = String(u || "").trim();
+    if (!s) return false;
+    if (s.startsWith("/") && !s.startsWith("//")) return true;
+    try {
+      const parsed = new URL(s);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }
+  function safeUrlAttr(u) {
+    return isSafeMediaUrl(u) ? escapeHtml(u) : "";
+  }
+  function sanitizeCssColor(c) {
+    const v = String(c || "").trim();
+    return /^#[0-9a-fA-F]{3,8}$/.test(v) ? v : "#38bdf8";
+  }
+
   function escapeHtml(str) {
     return String(str || "")
       .replace(/&/g, "&amp;")
@@ -391,7 +410,7 @@
     for (const r of optInRoles) {
       const row = document.createElement("div");
       row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(148,163,184,0.2);";
-      row.innerHTML = '<div><div style="font-weight:700;font-size:13.5px;color:' + r.color + ';">' + r.emoji + " " + escapeHtml(r.name) + '</div><div style="font-size:11.5px;color:#94a3b8;">' + escapeHtml(r.desc) + '</div></div>';
+      row.innerHTML = '<div><div style="font-weight:700;font-size:13.5px;color:' + sanitizeCssColor(r.color) + ';">' + escapeHtml(r.emoji) + " " + escapeHtml(r.name) + '</div><div style="font-size:11.5px;color:#94a3b8;">' + escapeHtml(r.desc) + '</div></div>';
       const btns = document.createElement("div");
       btns.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
       const addB = document.createElement("button");
@@ -1363,19 +1382,21 @@
           '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">' +
           items
             .map((it) => {
+              const safeUrl = safeUrlAttr(it.url);
+              const safePoster = safeUrlAttr(it.poster);
               const mediaEl = it.isVid
                 ? '<video src="' +
-                  it.url +
+                  safeUrl +
                   '#t=0.1" poster="' +
-                  it.poster +
+                  safePoster +
                   '" muted playsinline webkit-playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;"></video>' +
                   '<span style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,0.68);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;">▶ VIDEO</span>'
                 : '<img src="' +
-                  it.url +
+                  safeUrl +
                   '" loading="lazy" style="width:100%;height:100%;object-fit:cover;">';
               return (
                 '<a href="' +
-                it.url +
+                safeUrl +
                 '" target="_blank" rel="noopener noreferrer" style="position:relative;display:block;border-radius:10px;overflow:hidden;border:1px solid rgba(148,163,184,0.18);background:#090d16;aspect-ratio:1/1;text-decoration:none;">' +
                 mediaEl +
                 '<div style="position:absolute;left:0;right:0;bottom:0;padding:4px 6px;background:linear-gradient(transparent,rgba(0,0,0,0.78));color:#f1f5f9;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' +
@@ -1432,7 +1453,7 @@
           .map(
             (l) =>
               '<a href="' +
-              escapeHtml(l.url) +
+              safeUrlAttr(l.url) +
               '" target="_blank" rel="noopener noreferrer" style="display:block;background:#141a2b;border:1px solid rgba(148,163,184,0.16);border-radius:10px;padding:9px 11px;text-decoration:none;">' +
               '<div style="display:flex;justify-content:space-between;margin-bottom:3px;">' +
               '<span style="font-size:11px;font-weight:700;color:#38bdf8;">' +
@@ -1926,7 +1947,7 @@
       }
 
       if (embed && embed.video && embed.video.url) {
-        directVideoUrl = embed.video.url;
+        directVideoUrl = isSafeMediaUrl(embed.video.url) ? embed.video.url : "";
         proxyVideoUrl = "/january/proxy?url=" + encodeURIComponent(directVideoUrl);
         mediaParts.push(
           '<video id="stoat-social-video" controls playsinline webkit-playsinline preload="metadata" style="width:100%;max-height:58vh;border-radius:10px;background:#000;"></video>'
@@ -2171,8 +2192,8 @@
     bar.dataset.wpKey = activeKey;
     bar.className = "";
     const titleStr = (wpState.title || "Untitled") + (wpState.year ? " (" + wpState.year + ")" : "");
-    const thumbHtml = wpState.thumb
-      ? '<img class="stoat-wp-thumb" src="' + escapeHtml(wpState.thumb) + '" alt="" />'
+    const thumbHtml = (wpState.thumb && isSafeMediaUrl(wpState.thumb))
+      ? '<img class="stoat-wp-thumb" src="' + safeUrlAttr(wpState.thumb) + '" alt="" />'
       : '<div class="stoat-wp-thumb" style="display:flex;align-items:center;justify-content:center;font-size:15px;">🎬</div>';
     bar.innerHTML =
       thumbHtml +

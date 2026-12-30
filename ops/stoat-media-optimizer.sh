@@ -28,11 +28,15 @@ process_once() {
   [ -n "$AUTUMN_IP" ] || return 0
 
   # 1. Garbage-collect deleted attachments from fast-media
+  local dir aid ACTIVE
   for dir in "$FAST_ROOT"/*; do
     [ -d "$dir" ] || continue
-    local aid ACTIVE
     aid=$(basename "$dir")
-    ACTIVE=$(docker exec "$STOAT_MONGO_CONTAINER" mongosh --quiet "$STOAT_MONGO_DB" --eval "const a = db.attachments.findOne({_id: '$aid'}); print(a && !a.deleted ? '1' : '0');" 2>/dev/null)
+    [[ "$aid" =~ ^[0-9A-Za-z_-]+$ ]] || continue
+    ACTIVE=$(docker exec -e "STOAT_AID=$aid" "$STOAT_MONGO_CONTAINER" mongosh --quiet "$STOAT_MONGO_DB" --eval '
+      const a = db.attachments.findOne({ _id: process.env.STOAT_AID });
+      print(a && !a.deleted ? "1" : "0");
+    ' 2>/dev/null)
     if [ "$ACTIVE" = "0" ]; then
       rm -rf "$dir"
     fi
@@ -51,16 +55,21 @@ process_once() {
     }).sort({_id: -1}).forEach(a => print("VID|" + a._id + "|" + a.filename));
   ' 2>/dev/null | grep '^VID|')
 
+  local tag id fname OUT_DIR OUT_FILE OUT_POSTER DONE_FLAG TMP_IN TMP_POSTER TMP_FAST TMP_OUT OK
   printf '%s\n' "$LIST" | while IFS='|' read -r tag id fname; do
-    [ -n "$id" ] && [ -n "$fname" ] || continue
-    local OUT_DIR="$FAST_ROOT/$id"
-    local OUT_FILE="$OUT_DIR/$fname"
-    local OUT_POSTER="$OUT_DIR/poster.jpg"
-    local DONE_FLAG="$OUT_DIR/.transcoded_v2"
+    [ "$tag" = "VID" ] && [ -n "$id" ] && [ -n "$fname" ] || continue
+    [[ "$id" =~ ^[0-9A-Za-z_-]+$ ]] || continue
+    case "$fname" in
+      */*|*..*|.*) continue ;;
+    esac
+    OUT_DIR="$FAST_ROOT/$id"
+    OUT_FILE="$OUT_DIR/$fname"
+    OUT_POSTER="$OUT_DIR/poster.jpg"
+    DONE_FLAG="$OUT_DIR/.transcoded_v2"
     mkdir -p "$OUT_DIR"
 
     if [ ! -s "$OUT_FILE" ] || [ ! -s "$OUT_POSTER" ] || [ ! -f "$DONE_FLAG" ]; then
-      local TMP_IN="$WORK_DIR/stoat_in_$id"
+      TMP_IN="$WORK_DIR/stoat_in_$id"
       if [ ! -f "$DONE_FLAG" ]; then
         curl -s -f "http://$AUTUMN_IP:$STOAT_AUTUMN_PORT/attachments/$id/$fname" -o "$TMP_IN" < /dev/null || { rm -f "$TMP_IN"; continue; }
       else
@@ -68,7 +77,7 @@ process_once() {
       fi
 
       if [ ! -s "$OUT_POSTER" ] && [ -s "$TMP_IN" ]; then
-        local TMP_POSTER="$WORK_DIR/stoat_poster_$id.jpg"
+        TMP_POSTER="$WORK_DIR/stoat_poster_$id.jpg"
         docker run --rm -v "$WORK_DIR":/work "$STOAT_FFMPEG_IMAGE" \
           -y -ss 0.15 -i "/work/$(basename "$TMP_IN")" -frames:v 1 -vf "scale='min(960,iw)':-2" -q:v 3 "/work/$(basename "$TMP_POSTER")" < /dev/null >/dev/null 2>&1 || \
         docker run --rm -v "$WORK_DIR":/work "$STOAT_FFMPEG_IMAGE" \
@@ -81,7 +90,7 @@ process_once() {
       fi
 
       if [ ! -s "$OUT_FILE" ] && [ -s "$TMP_IN" ]; then
-        local TMP_FAST="$WORK_DIR/stoat_fast_$id.mp4"
+        TMP_FAST="$WORK_DIR/stoat_fast_$id.mp4"
         docker run --rm -v "$WORK_DIR":/work "$STOAT_FFMPEG_IMAGE" \
           -y -i "/work/$(basename "$TMP_IN")" -c copy -movflags +faststart "/work/$(basename "$TMP_FAST")" < /dev/null >/dev/null 2>&1
         if [ -s "$TMP_FAST" ]; then
@@ -92,8 +101,8 @@ process_once() {
       fi
 
       if [ ! -f "$DONE_FLAG" ] && [ -s "$TMP_IN" ]; then
-        local TMP_OUT="$WORK_DIR/stoat_out_$id.mp4"
-        local OK=0
+        TMP_OUT="$WORK_DIR/stoat_out_$id.mp4"
+        OK=0
         if [ "$STOAT_ENABLE_VAAPI" != "false" ] && [ -e /dev/dri/renderD128 ]; then
           docker run --rm --device=/dev/dri:/dev/dri -v "$WORK_DIR":/work "$STOAT_FFMPEG_IMAGE" \
             -y -vaapi_device /dev/dri/renderD128 -i "/work/$(basename "$TMP_IN")" \

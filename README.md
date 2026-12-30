@@ -13,8 +13,8 @@ Companion native forks (rebased onto current upstream):
 
 ### 1. "All Messages" & Voice-Join WebPush Relay (`push-relay/`)
 Upstream Stoat currently only sends WebPush notifications for DMs and explicit `@mentions` — ignoring `"All Messages"` on server text channels (`stoatchat/stoatchat#1110`).
-- Zero-dependency Node.js relay (`stoat-push-relay.cjs`)
-- Polls MongoDB for new messages and (optionally) Valkey/Redis for voice channel joins
+- Direct-network Node.js relay (`stoat-push-relay.cjs`) — **no `docker.sock` required**
+- Connects directly to MongoDB and Valkey/Redis (using non-blocking `SCAN`) over the Docker network
 - Multi-server isolated; strictly respects per-channel and per-server mute / `"mention"` / `"none"` / `"all"` notification settings
 - Publishes slim notification payloads straight to RabbitMQ so `pushd` delivers them reliably without hitting payload size limits
 
@@ -111,8 +111,10 @@ Upstream Stoat currently only sends WebPush notifications for DMs and explicit `
 | :--- | :--- | :--- |
 | `PORT` | `14720` | HTTP listen port |
 | `STOAT_API_URL` | `""` | Internal Stoat API URL for verifying `x-session-token` |
-| `STOAT_AUTH_REQUIRED` | `false` | Require a valid Stoat session token on mutating `POST` calls |
-| `ALLOWED_ORIGIN` | `*` | CORS `Access-Control-Allow-Origin` header |
+| `STOAT_AUTH_REQUIRED` | `true` | Require a valid Stoat session token on mutating `POST` calls |
+| `ALLOWED_ORIGIN` | `STOAT_PUBLIC_URL` | Exact CORS origin allowed (omitted when empty) |
+| `ALLOWED_MEDIA_HOSTS` | *(any public host)* | Optional comma-separated allowlist; loopback/RFC1918 hosts are always blocked |
+| `RATE_LIMIT_PER_MIN` | `60` | Per-IP rate limit on mutating `POST` requests |
 
 ---
 
