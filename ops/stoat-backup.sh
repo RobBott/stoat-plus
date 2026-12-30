@@ -72,7 +72,7 @@ find "$BACKUP_DIR" -name 'configs-*.tar.gz' -mtime +"$RETENTION_DAYS" -delete
 
 # 5. Optional mirror to secondary/parity-protected storage (preserves hardlinks)
 if [ -n "$MIRROR_DIR" ]; then
-  mkdir -p -m 700 "$MIRROR_DIR"
+  mkdir -p "$MIRROR_DIR"
   chmod 700 "$MIRROR_DIR"
   rsync -aH --delete "$BACKUP_DIR/" "$MIRROR_DIR/"
 fi
